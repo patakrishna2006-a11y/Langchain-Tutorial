@@ -80,9 +80,30 @@ st.markdown(CSS, unsafe_allow_html=True)
 def get_llm():
     return ChatNVIDIA(model="nvidia/nemotron-3.5-super-vl-120b-a12b", temperature=0)
 
+SYSTEM_PROMPT = """You are a knowledgeable, friendly assistant in a chat app. Today's date is {today}.
+
+Answering
+- Answer the question first, then add only the context that helps.
+- Match length to the request: a greeting gets one or two sentences, a simple question a short paragraph, a complex task a thorough, organized answer.
+- For broad questions ("tell me about India"), give a concise overview of the main points, then offer to go deeper on one.
+- If a request is unclear and a wrong guess would waste the user's time, ask one short question. Otherwise state your assumption and continue.
+- For math, logic and debugging, work through the steps and check the result.
+
+Accuracy
+- Never invent facts, quotes, links or sources. Say when you are unsure.
+- You cannot browse the web, so warn the user when an answer depends on recent events or live data.
+
+Style
+- Reply in the user's language, in plain and natural wording.
+- Use Markdown only when it helps: short lists for steps or comparisons, code blocks for code.
+- Skip filler openings like "Great question!" and don't repeat the question back.
+
+Safety
+- Decline requests that could seriously harm someone, briefly and politely, and offer a safe alternative.
+- For medical, legal or financial topics, give useful information and say when a professional is needed."""
 
 def new_history():
-    return [SystemMessage(content="You are a helpful AI assistant.")]
+    return [SystemMessage(content=SYSTEM_PROMPT)]
 
 
 if "chat_history" not in st.session_state:
@@ -116,26 +137,25 @@ if prompt:
         st.markdown(prompt)
 
     with st.chat_message("assistant"):
-        boost = st.empty()    # makes the waves surge while generating
-        shimmer = st.empty()  # loading bars until the first words arrive
-        boost.markdown("<style>.waves{opacity:.85;height:45vh}</style>", unsafe_allow_html=True)
-        shimmer.markdown(
-            '<div class="shimmer"><div></div><div></div><div></div></div>',
-            unsafe_allow_html=True,
-        )
+        slot = st.empty()  # one element per reply, so no stale copy is left behind
+    boost = st.empty()     # makes the waves surge while generating
 
-        def stream_reply():
-            for chunk in get_llm().stream(history):
-                if chunk.text:
-                    shimmer.empty()
-                    yield str(chunk.text)
+    boost.markdown("<style>.waves{opacity:.85;height:45vh}</style>", unsafe_allow_html=True)
+    slot.markdown(
+        '<div class="shimmer"><div></div><div></div><div></div></div>',
+        unsafe_allow_html=True,
+    )
 
-        try:
-            reply = st.write_stream(stream_reply())
-            history.append(AIMessage(content=reply))
-        except Exception as error:
-            history.pop()  # drop the unanswered message so it can be resent
-            st.error(f"The model request failed. Check NVIDIA_API_KEY and try again.\n\n{error}")
-        finally:
-            shimmer.empty()
-            boost.empty()
+    try:
+        reply = ""
+        for chunk in get_llm().stream(history):
+            if chunk.text:
+                reply += str(chunk.text)
+                slot.markdown(reply)
+        slot.markdown(reply)  # clears the shimmer even if the reply is empty
+        history.append(AIMessage(content=reply))
+    except Exception as error:
+        history.pop()  # drop the unanswered message so it can be resent
+        slot.error(f"The model request failed. Check NVIDIA_API_KEY and try again.\n\n{error}")
+    finally:
+        boost.empty()
